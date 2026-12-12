@@ -1,6 +1,13 @@
 # jdata 0.1.0
 
-[Download the standalone source, tests, and examples](jdata-0.1.0.zip). Unpack the ZIP first and run the commands below from that folder.
+## Install from GitHub
+
+From a Ject 1.0 application directory:
+
+```sh
+ject add jdata --git https://github.com/riffifi/jdata --branch main
+ject install --locked
+```
 
 Source-only helpers for small Ject 1.0 training datasets. No Cargo required.
 
