@@ -1,0 +1,54 @@
+import "../src/lib" as d
+
+assert(d.permutation(0) == [])
+assert(d.permutation(20, 7) == d.permutation(20, 7))
+assert(d.permutation(20, 7) != d.permutation(20, 9))
+let p = d.train_test_indices(10, 3, 21)
+assert(len(p.train) == 7 and len(p.test) == 3)
+let seen = {}
+for i in p.train + p.test do
+    assert(not has_key(seen, to_string(i)))
+    seen[to_string(i)] = true
+end
+assert(d.take(["a","b","c"], [2,0,2]) == ["c","a","c"])
+assert(d.batches([4,3,2,1,0], 2) == [[4,3],[2,1],[0]])
+assert(d.batches([4,3,2,1,0], 2, true) == [[4,3],[2,1]])
+assert(d.batches([], 2) == [])
+
+let labels = [2,2,2,2,2,5,5,5,5,5,9]
+let partition = d.stratified_indices(labels, 0.4, 17)
+let test_labels = d.take(labels, partition.test)
+assert(len(test_labels) == 4)
+assert(2 in test_labels and 5 in test_labels and not (9 in test_labels))
+assert(10 in partition.train)
+assert(partition == d.stratified_indices(labels, 0.4, 17))
+
+let vocab = d.char_vocab("aé🙂a")
+assert(vocab.symbols == [nil,"a","é","🙂"])
+assert(d.encode_chars(vocab, "🙂é?") == [3,2,0])
+assert(d.decode_chars(vocab, [3,2,0], "[UNK]") == "🙂é[UNK]")
+let windows = d.lm_windows([5,4,3,2,1,0], 3, 2)
+assert(windows.inputs == [[5,4,3],[3,2,1]])
+assert(windows.targets == [[4,3,2],[2,1,0]])
+assert(d.lm_windows([1,2], 2).inputs == [])
+
+let rejected = 0
+try
+    d.permutation(8, 0)
+catch e
+    assert("seed" in to_string(e))
+    rejected += 1
+end
+try
+    d.take(["a"], [-1])
+catch e
+    assert("index" in to_string(e))
+    rejected += 1
+end
+try
+    d.lm_windows([1,-1,2], 2)
+catch e
+    assert("token ID" in to_string(e))
+    rejected += 1
+end
+assert(rejected == 3)
