@@ -1,0 +1,221 @@
+const MAX_ITEMS = 1000000
+const MODULUS = 2147483647
+
+fn integer_in(value, low, high, field)
+    if type_of(value) != "integer" or value < low or value > high then
+        throw "jdata: $field must be an integer in [$low, $high]"
+    end
+end
+
+fn bounded_array(items, field)
+    if type_of(items) != "array" or len(items) > MAX_ITEMS then
+        throw "jdata: $field must be an array of at most $MAX_ITEMS elements"
+    end
+end
+
+fn checked_seed(seed)
+    integer_in(seed, 1, MODULUS - 1, "seed")
+    return seed
+end
+
+fn shuffle(items, seed)
+    let i = len(items) - 1
+    while i > 0 do
+        seed = (seed * 48271) % MODULUS
+        let j = seed % (i + 1)
+        let tmp = items[i]
+        items[i] = items[j]
+        items[j] = tmp
+        i = i - 1
+    end
+    return seed
+end
+
+export fn permutation(count, seed=1)
+    integer_in(count, 0, MAX_ITEMS, "count")
+    seed = checked_seed(seed)
+    let order = []
+    for i in 0..count do
+        order.push(i)
+    end
+    shuffle(order, seed)
+    return order
+end
+
+export fn take(items, indices)
+    bounded_array(items, "items")
+    bounded_array(indices, "indices")
+    let result = []
+    for index in indices do
+        integer_in(index, 0, len(items) - 1, "index")
+        result.push(items[index])
+    end
+    return result
+end
+
+export fn train_test_indices(count, test_count, seed=1)
+    integer_in(count, 2, MAX_ITEMS, "count")
+    integer_in(test_count, 1, count - 1, "test_count")
+    let ordered = permutation(count, seed)
+    let train = []
+    let test = []
+    for i in 0..count do
+        if i < test_count then
+            test.push(ordered[i])
+        else
+            train.push(ordered[i])
+        end
+    end
+    return {train: train, test: test}
+end
+
+# Keep singleton classes in training. Each other class gets at least one test
+# and one train sample; the result's test fraction is approximate.
+export fn stratified_indices(labels, test_fraction=0.2, seed=1)
+    bounded_array(labels, "labels")
+    if (type_of(test_fraction) != "float" and type_of(test_fraction) != "integer") or not (test_fraction > 0 and test_fraction < 1) then
+        throw "jdata: test_fraction must be strictly between zero and one"
+    end
+    seed = checked_seed(seed)
+    let groups = {}
+    let order = []
+    for i in 0..len(labels) do
+        let label = labels[i]
+        if type_of(label) != "integer" then
+            throw "jdata: class labels must be integers"
+        end
+        let key = to_string(label)
+        if not has_key(groups, key) then
+            groups[key] = []
+            order.push(key)
+        end
+        groups[key].push(i)
+    end
+    let train = []
+    let test = []
+    for key in order do
+        let group = groups[key]
+        seed = shuffle(group, seed)
+        let test_count = 0
+        if len(group) >= 2 then
+            test_count = round(test_fraction * len(group))
+            if test_count < 1 then
+                test_count = 1
+            elseif test_count >= len(group) then
+                test_count = len(group) - 1
+            end
+        end
+        for i in 0..len(group) do
+            if i < test_count then
+                test.push(group[i])
+            else
+                train.push(group[i])
+            end
+        end
+    end
+    seed = shuffle(train, seed)
+    shuffle(test, seed)
+    return {train: train, test: test}
+end
+
+export fn batches(indices, batch_size, drop_last=false)
+    bounded_array(indices, "indices")
+    integer_in(batch_size, 1, MAX_ITEMS, "batch_size")
+    if type_of(drop_last) != "boolean" then
+        throw "jdata: drop_last must be a boolean"
+    end
+    let result = []
+    let batch = []
+    for index in indices do
+        integer_in(index, 0, MAX_ITEMS - 1, "index")
+        batch.push(index)
+        if len(batch) == batch_size then
+            result.push(batch)
+            batch = []
+        end
+    end
+    if not drop_last and len(batch) > 0 then
+        result.push(batch)
+    end
+    return result
+end
+
+# Fit only on training text; ID zero is always the unknown token.
+export fn char_vocab(training_text)
+    if type_of(training_text) != "string" then
+        throw "jdata: training text must be a string"
+    end
+    let chars = split(training_text, "")
+    bounded_array(chars, "training text")
+    let symbols = [nil]
+    let ids = {}
+    for symbol in chars do
+        if not has_key(ids, symbol) then
+            ids[symbol] = len(symbols)
+            symbols.push(symbol)
+        end
+    end
+    return {symbols: symbols, ids: ids}
+end
+
+export fn encode_chars(vocab, value)
+    if type_of(value) != "string" then
+        throw "jdata: text to encode must be a string"
+    end
+    let chars = split(value, "")
+    bounded_array(chars, "text")
+    let result = []
+    for ch in chars do
+        if has_key(vocab.ids, ch) then
+            result.push(vocab.ids[ch])
+        else
+            result.push(0)
+        end
+    end
+    return result
+end
+
+export fn decode_chars(vocab, ids, unknown="�")
+    bounded_array(ids, "token IDs")
+    if type_of(unknown) != "string" then
+        throw "jdata: unknown token replacement must be a string"
+    end
+    let result = []
+    for id in ids do
+        integer_in(id, 0, len(vocab.symbols) - 1, "token ID")
+        if id == 0 then
+            result.push(unknown)
+        else
+            result.push(vocab.symbols[id])
+        end
+    end
+    return join(result, "")
+end
+
+# One-step targets for decoder language modeling. Incomplete windows omitted.
+export fn lm_windows(ids, context, stride=1)
+    bounded_array(ids, "token IDs")
+    integer_in(context, 1, MAX_ITEMS, "context")
+    integer_in(stride, 1, MAX_ITEMS, "stride")
+    for id in ids do
+        integer_in(id, 0, MAX_ITEMS, "token ID")
+    end
+    let inputs = []
+    let targets = []
+    let start = 0
+    while start + context < len(ids) do
+        if (len(inputs) + 1) * context > MAX_ITEMS then
+            throw "jdata: too many window cells; use a larger stride or a smaller corpus"
+        end
+        let x = []
+        let y = []
+        for i in 0..context do
+            x.push(ids[start + i])
+            y.push(ids[start + i + 1])
+        end
+        inputs.push(x)
+        targets.push(y)
+        start = start + stride
+    end
+    return {inputs: inputs, targets: targets}
+end
